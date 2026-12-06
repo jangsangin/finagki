@@ -35,10 +35,18 @@ verify_native_susfs() {
   done
   grep -q '^int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid)$' "$FINASU_KSU/hook/setuid_hook.c" \
     || { echo "::error::FinaSU setuid_hook.c lacks the 3-arg ksu_handle_setresuid" >&2; exit 1; }
+  # Upstream 4c3f69c1 (2026-11-30) declares my_setprocattr as
+  #   KSU_SETPROCATTR_LINKAGE int __nocfi my_setprocattr(...)
+  # where KSU_SETPROCATTR_LINKAGE is empty under CONFIG_KSU_SUSFS (= exported), static otherwise.
   for SYM in my_write_context my_write_access my_setprocattr; do
-    grep -qE "^(ssize_t|int) $SYM\(" "$FINASU_KSU/feature/selinux_hide.c" \
+    grep -qE "^(KSU_SETPROCATTR_LINKAGE )?(ssize_t|int) (__nocfi )?$SYM\(" "$FINASU_KSU/feature/selinux_hide.c" \
       || { echo "::error::FinaSU selinux_hide.c does not export $SYM" >&2; exit 1; }
   done
+  if grep -qE '^KSU_SETPROCATTR_LINKAGE ' "$FINASU_KSU/feature/selinux_hide.c"; then
+    awk '/^#ifdef CONFIG_KSU_SUSFS$/{f=1;next} f&&/^#define KSU_SETPROCATTR_LINKAGE[[:space:]]*$/{ok=1} /^#else|^#endif/{f=0} END{exit !ok}' \
+      "$FINASU_KSU/feature/selinux_hide.c" \
+      || { echo "::error::FinaSU KSU_SETPROCATTR_LINKAGE is not empty under CONFIG_KSU_SUSFS (my_setprocattr would be static)" >&2; exit 1; }
+  fi
   grep -q 'susfs_init();' "$FINASU_KSU/core/init.c" \
     || { echo "::error::FinaSU init.c does not call susfs_init()" >&2; exit 1; }
   echo "FinaSU native SUSFS integration verified"
