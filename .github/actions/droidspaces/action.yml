@@ -77,6 +77,32 @@ runs:
           patch -p1 < 002.5.10_or_lower_use_android_abi_padding_for_posix_mqueue.patch
         fi
 
+    - name: Apply WildKernels DroidSpaces extras
+      # WildKernels/kernel_patches 최신본에서 두 패치만 골라 적용 (6.12 전용).
+      # 1) DS 가 새로 켜는 파일시스템 때문에 기존 익명 장치 번호가 밀리지 않게 함
+      # 2) oplus_bsp_midas 가 없는 태스크를 참조해 나는 커널 패닉 방지
+      # 커널 설정을 켜기 전에 실행해야 함: 순정에서 이미 켜진 항목은 원래 번호를 유지.
+      shell: bash
+      if: inputs.version == 'android16-6.12'
+      working-directory: ${{ github.workspace }}/kernel/common
+      run: |
+        set -euo pipefail
+        WK_DS="${GITHUB_WORKSPACE}/kernel_patches/common/droidspaces"
+        for p in fix_anon_dev_order_6.12.patch 0001-Return-ghost-task-if-task-is-null-and-is-requested-b.patch; do
+          [ -f "$WK_DS/$p" ] || { echo "::error::WildKernels patch missing: $p"; exit 1; }
+          echo "Applying WildKernels patch: $p"
+          patch -p1 --forward < "$WK_DS/$p" || { echo "::error::WildKernels patch failed to apply: $p"; exit 1; }
+        done
+        defcfg=arch/arm64/configs/gki_defconfig
+        if grep -qx 'CONFIG_POSIX_MQUEUE=y' "$defcfg"; then
+          sed -i 's/FS_USERNS_MOUNT | FS_ANON_DEV_HIGH,/FS_USERNS_MOUNT,/' ipc/mqueue.c
+        fi
+        if grep -qx 'CONFIG_DEVTMPFS=y' "$defcfg"; then
+          sed -i '/^\t\.fs_flags = FS_ANON_DEV_HIGH,$/d' drivers/base/devtmpfs.c
+        fi
+        # 파일 안에서만 쓰는 함수: 선언 없음 경고 방지
+        sed -i 's/^void __init init_ghost_task(void)/static &/' kernel/pid.c
+
     - name: Export IPC symbols for module linkage
       shell: bash
       if: inputs.version == 'android16-6.12'

@@ -28,6 +28,33 @@ runs:
         [ -d "$BBG_DIR" ] || { echo "ERROR: $BBG_DIR not found after setup.sh" >&2; exit 1; }
         python3 "${GITHUB_WORKSPACE}/.github/scripts/bbg_618_compat.py" "$BBG_DIR"
 
+    - name: Apply WildKernels BBG patch (abl/efisp)
+      # WildKernels/kernel_patches 최신본의 BBG 패치만 골라 적용.
+      # oplusboot.secure_user_mode=0 으로 부팅한 기기에서만 abl/efisp 쓰기를 허용하고, 그 외에는 기존 보호 그대로.
+      shell: bash
+      working-directory: ${{ github.workspace }}/kernel
+      run: |
+        set -euo pipefail
+        BBG_PATCH="${GITHUB_WORKSPACE}/kernel_patches/common/bbg/0001-Enable-abl-and-efisp-flashing-for-efisp-exploit-devices.patch"
+        if [ ! -f common/include/linux/kstrtox.h ]; then
+          echo "::notice::linux/kstrtox.h 없는 커널이라 WildKernels BBG 패치를 건너뜀"
+          exit 0
+        fi
+        [ -f "$BBG_PATCH" ] || { echo "::error::WildKernels BBG patch missing: $BBG_PATCH"; exit 1; }
+        patch -p1 --forward < "$BBG_PATCH" || { echo "::error::WildKernels BBG patch failed to apply"; exit 1; }
+
+    - name: Add WildKernels efisp menu to AnyKernel3
+      # 위 패치는 부팅 옵션 oplusboot.secure_user_mode=0 이 있어야 켜짐. 설치할 때 볼륨키로 고르게 함.
+      shell: bash
+      working-directory: ${{ github.workspace }}/AnyKernel3
+      run: |
+        set -euo pipefail
+        if [ ! -f "${GITHUB_WORKSPACE}/kernel/common/include/linux/kstrtox.h" ]; then exit 0; fi
+        MENU_PATCH="${GITHUB_WORKSPACE}/kernel_patches/common/bbg/0001-Enable-volume-input-to-enable-bbg-efisp-patch.patch"
+        [ -f "$MENU_PATCH" ] || { echo "::error::WildKernels efisp menu patch missing: $MENU_PATCH"; exit 1; }
+        patch -p1 --forward < "$MENU_PATCH" || { echo "::error::WildKernels efisp menu patch failed to apply"; exit 1; }
+        bash -n anykernel.sh || { echo "::error::anykernel.sh syntax error after efisp menu"; exit 1; }
+
     - name: Configure Baseband Guard
       shell: bash
       working-directory: ${{ github.workspace }}/kernel

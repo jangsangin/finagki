@@ -93,7 +93,24 @@ post_fixes() {
     sed -i '0,/^#include <linux\/fs.h>$/s//#include <linux\/fs.h>\n#include <linux\/security.h>/' fs/susfs.c
   fi
 
-  # --- 5. guard: readable error if the main patch missed susfs_def.h
+  # --- 5. FinaSU path hide (v2.2.0+) calls a FUSE dirent check that the SUSFS patch does not provide.
+  # Without it vmlinux fails to link. The fallback reports "not a SUSFS path" for uncached FUSE entries.
+  if [[ -f fs/susfs.c ]] && grep -qF 'susfs_is_fuse_dirent_sus_path' "$FINASU_KSU/feature/path_hide.c" 2>/dev/null \
+    && ! grep -qF 'susfs_is_fuse_dirent_sus_path' fs/susfs.c; then
+    echo "Adding susfs_is_fuse_dirent_sus_path() fallback to fs/susfs.c"
+    cat >> fs/susfs.c <<'EOF'
+
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+bool susfs_is_fuse_dirent_sus_path(struct super_block *sb, u64 ino);
+bool susfs_is_fuse_dirent_sus_path(struct super_block *sb, u64 ino)
+{
+	return false;
+}
+#endif
+EOF
+  fi
+
+  # --- 6. guard: readable error if the main patch missed susfs_def.h
   local SRC
   for SRC in fs/proc/task_mmu.c fs/namespace.c; do
     [[ -f "$SRC" ]] || continue

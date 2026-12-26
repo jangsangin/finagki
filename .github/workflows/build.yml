@@ -414,7 +414,8 @@ jobs:
         # USB gadget functions (mass storage, HID, NCM) plus the kernel-patches
         # folder that makes a second gadget instance and CD-ROM/DVD emulation work.
         # 6.1 has no patch set of its own upstream, so it takes the 5.15 one.
-        if: contains(inputs.feature_set, 'USBA') || inputs.feature_set == 'All'
+        # op15_extras 로 켜므로 6.12 에만 적용한다.
+        if: inputs.version == 'android16-6.12' && (contains(inputs.feature_set, 'USBA') || inputs.feature_set == 'All')
         uses: ./.github/actions/usb-arsenal
         with:
           version: ${{ inputs.version }}
@@ -546,6 +547,14 @@ jobs:
         uses: ./.github/actions/fgetpriority
         with:
           version: ${{ inputs.version }}
+
+      # SUSFS, NoMount, 네트워크 패치가 모두 끝난 뒤에 실행 (VPN Hide 가 같은 파일을 고침)
+      - name: OP15 extras (VPN Hide, Re-Kernel, AWL, SDP 900mA, module block)
+        if: inputs.version == 'android16-6.12'
+        uses: ./.github/actions/op15-extras
+        with:
+          feature_set: ${{ inputs.feature_set }}
+          sublevel: ${{ steps.extract.outputs.sublevel }}
 
       - name: Apply Kernel Branding
         uses: ./.github/actions/apply-kernel-branding
