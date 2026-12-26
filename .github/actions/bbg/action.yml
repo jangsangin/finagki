@@ -43,6 +43,18 @@ runs:
         [ -f "$BBG_PATCH" ] || { echo "::error::WildKernels BBG patch missing: $BBG_PATCH"; exit 1; }
         patch -p1 --forward < "$BBG_PATCH" || { echo "::error::WildKernels BBG patch failed to apply"; exit 1; }
 
+    - name: Add WildKernels efisp menu to AnyKernel3
+      # 위 패치는 부팅 옵션 oplusboot.secure_user_mode=0 이 있어야 켜짐. 설치할 때 볼륨키로 고르게 함.
+      shell: bash
+      working-directory: ${{ github.workspace }}/AnyKernel3
+      run: |
+        set -euo pipefail
+        if [ ! -f "${GITHUB_WORKSPACE}/kernel/common/include/linux/kstrtox.h" ]; then exit 0; fi
+        MENU_PATCH="${GITHUB_WORKSPACE}/kernel_patches/common/bbg/0001-Enable-volume-input-to-enable-bbg-efisp-patch.patch"
+        [ -f "$MENU_PATCH" ] || { echo "::error::WildKernels efisp menu patch missing: $MENU_PATCH"; exit 1; }
+        patch -p1 --forward < "$MENU_PATCH" || { echo "::error::WildKernels efisp menu patch failed to apply"; exit 1; }
+        bash -n anykernel.sh || { echo "::error::anykernel.sh syntax error after efisp menu"; exit 1; }
+
     - name: Configure Baseband Guard
       shell: bash
       working-directory: ${{ github.workspace }}/kernel
