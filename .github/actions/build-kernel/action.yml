@@ -15,7 +15,7 @@ inputs:
     type: boolean
     default: false
   clang_revision:
-    description: 'AOSP clang to build with (e.g. r547379). Empty = read .github/clang-revision; if that is empty/missing too, keep the toolchain pinned by the kernel manifest.'
+    description: 'AOSP clang to build with (e.g. r547379, or r584948@<prebuilts commit sha>). Empty = read .github/clang-revision; if that is empty/missing too, keep the toolchain pinned by the kernel manifest.'
     required: false
     type: string
     default: ''
@@ -73,6 +73,16 @@ runs:
           echo "dir=" >> "$GITHUB_OUTPUT"
           exit 0
         fi
+        # "<revision>@<commit>" pins the prebuilts commit that still carries this
+        # clang: AOSP drops old revisions from the main-kernel branch tip, and
+        # the branch URL then answers HTTP 400.
+        CLANG_COMMIT=""
+        case "$CLANG_REV" in
+          *@*) CLANG_COMMIT="${CLANG_REV#*@}"; CLANG_REV="${CLANG_REV%%@*}" ;;
+        esac
+        if [ -n "$CLANG_COMMIT" ] && ! [[ "$CLANG_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+          echo "ERROR: clang commit must be a full 40-digit sha, got '$CLANG_COMMIT'" >&2; exit 1
+        fi
         case "$CLANG_REV" in
           r[0-9]*) ;;
           *) echo "ERROR: clang revision must look like r547379, got '$CLANG_REV'" >&2; exit 1 ;;
@@ -91,7 +101,8 @@ runs:
 
         DEST="/home/runner/clang-${CLANG_REV}"
         rm -rf "$DEST" && mkdir -p "$DEST"
-        URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main-kernel/clang-${CLANG_REV}.tar.gz"
+        URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/${CLANG_COMMIT:-refs/heads/main-kernel}/clang-${CLANG_REV}.tar.gz"
+        echo "Fetching $URL"
         ok=0
         for attempt in 1 2 3; do
           if curl -fsSL --retry 3 --connect-timeout 30 -o /tmp/clang.tgz "$URL" && tar -xzf /tmp/clang.tgz -C "$DEST"; then
@@ -101,7 +112,7 @@ runs:
           rm -rf "$DEST"/* /tmp/clang.tgz
           sleep $((attempt * 15))
         done
-        [ "$ok" = 1 ] || { echo "ERROR: could not fetch clang-${CLANG_REV} from main-kernel" >&2; exit 1; }
+        [ "$ok" = 1 ] || { echo "ERROR: could not fetch clang-${CLANG_REV} from ${CLANG_COMMIT:-main-kernel}" >&2; exit 1; }
         rm -f /tmp/clang.tgz
 
         [ -x "$DEST/bin/clang" ] || { echo "ERROR: $DEST/bin/clang missing after extract" >&2; exit 1; }
