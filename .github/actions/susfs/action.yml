@@ -197,6 +197,14 @@ runs:
         sublevel: ${{ inputs.sublevel }}
         os_patch_level: ${{ inputs.os_patch_level }}
 
+    - name: Match cos-badgeall SUSFS config (FinaSU, 6.12)
+      # 새 SUSFS 는 심볼 숨김을 빌드 도구(scripts/kallsyms.c)로 옮겼고, 검증된 cos-badgeall 은 이 옵션을 끄고 빌드함.
+      if: inputs.enabled == 'true' && inputs.root_flavor == 'finasu' && inputs.version == 'android16-6.12'
+      uses: ./.github/actions/set-kernel-config
+      with:
+        config_list: |
+          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=n
+
     - name: FinaSU SUSFS fixes (selinux new model, sus_path fallback, Inline hook)
       if: inputs.enabled == 'true' && inputs.root_flavor == 'finasu'
       uses: ./.github/actions/finasu-susfs

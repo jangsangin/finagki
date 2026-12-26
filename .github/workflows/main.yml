@@ -293,7 +293,8 @@ jobs:
             [susfs_commit_android14_5_15]="e22ceec7cbc459dcf560cf4a0ac34a8235c8df84"
             [susfs_commit_android14_6_1]="69b8e734920b8f9ed885ab8d112969719698e242"
             [susfs_commit_android15_6_6]="ec03d0c73b821afa1d5037d6d493216f59744fcb"
-            [susfs_commit_android16_6_12]="395a8c0c88d348e9fe7c14f66a456fde4653287c"
+            # 6.12: cos-badgeall 에서 같은 FinaSU(708bf72)·같은 GKI 6.12.69 로 확인된 커밋 (2026-12-24)
+            [susfs_commit_android16_6_12]="645cbae074d0c2d13490af771ec35326e399e816"
           )
           # BakaSU keeps its own SUSFS pin set (kept separate so it can diverge
           # again). Values = the same verified branch tips as PIN_SUSFS.
