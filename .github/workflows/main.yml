@@ -127,6 +127,10 @@ on:
         description: "ADIOS I/O scheduler (6.12/6.6/6.1/5.15/5.10)"
         type: boolean
         default: false
+      op15_extras:
+        description: "6.12 전용 추가 기능 (쉼표 구분, 뺄 것은 지우기, 모두 끄려면 none)"
+        type: string
+        default: "vpnhide,rekernel,awl,sdp900,usb_arsenal,modblock"
       test_release_notes:
         description: "Render release notes preview only (skip all builds + release)"
         type: boolean
@@ -551,6 +555,8 @@ jobs:
       - name: Compose requested feature set
         id: features
         shell: bash
+        env:
+          OP15_EXTRAS: ${{ inputs.op15_extras }}
         run: |
           set -euo pipefail
 
@@ -608,6 +614,18 @@ jobs:
           [ "$F_BORE" = "true" ] && FEATURES="${FEATURES}BORE+"
           [ "$F_BOREOFF" = "true" ] && FEATURES="${FEATURES}BOREOFF+"
           [ "$F_ADIOS" = "true" ] && FEATURES="${FEATURES}ADIOS+"
+
+          # cos-badgeall 에서 옮긴 기능 (android16-6.12 에만 적용됨, build.yml 참고)
+          IFS=',' read -ra EXTRAS <<< "${OP15_EXTRAS,,}"
+          for x in "${EXTRAS[@]}"; do
+            x="${x//[[:space:]]/}"
+            case "$x" in
+              ''|none) ;;
+              vpnhide|rekernel|awl|sdp900|modblock) FEATURES="${FEATURES}${x^^}+" ;;
+              usb_arsenal) FEATURES="${FEATURES}USBA+" ;;
+              *) echo "::error::op15_extras 에 모르는 기능: $x (vpnhide, rekernel, awl, sdp900, usb_arsenal, modblock 중에서)"; exit 1 ;;
+            esac
+          done
           echo "feature_set=${FEATURES%+}" >> "$GITHUB_OUTPUT"
 
       - name: Clone shared source repos once

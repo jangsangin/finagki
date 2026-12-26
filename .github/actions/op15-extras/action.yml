@@ -1,0 +1,144 @@
+name: 'OP15 extras'
+description: 'cos-badgeall 기능을 커널에 내장: VPN Hide, Re-Kernel, AWL, SDP 900mA, 모듈 차단 (android16-6.12 전용)'
+
+inputs:
+  feature_set:
+    description: '켜진 기능 태그 (VPNHIDE, REKERNEL, AWL, SDP900, MODBLOCK)'
+    required: true
+  sublevel:
+    description: '커널 sublevel'
+    required: true
+  rekernel_commit:
+    description: 'Re-Kernel 커밋 (KRILIKD 에서 정상 확인된 커밋으로 고정)'
+    required: false
+    default: 'ac08296174d7fb2801c0eee1084f067a34f8a0fe'
+  vpnhide_ref:
+    description: 'VPN Hide 태그 또는 커밋 (비우면 최신 정식 버전)'
+    required: false
+    default: ''
+  blocked_modules:
+    description: '로드를 막을 벤더 모듈 (쉼표로 구분)'
+    required: false
+    default: 'oplus_secure_guard_new'
+
+runs:
+  using: composite
+  steps:
+    # 여기 적힌 CONFIG 는 빌드 뒤 최종 .config 에 실제로 남았는지 build-kernel 에서 검사한다.
+    - name: Init required config list
+      shell: bash
+      run: |
+        : > "$RUNNER_TEMP/op15_extras_required.txt"
+        echo "OP15_EXTRAS_REQUIRED=$RUNNER_TEMP/op15_extras_required.txt" >> "$GITHUB_ENV"
+
+    - name: SDP 900mA
+      if: contains(inputs.feature_set, 'SDP900')
+      shell: bash
+      working-directory: ${{ github.workspace }}/kernel/common
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        patch -p1 --forward --no-backup-if-mismatch < "$ACTION_DIR/patches/oplus-sdp-900ma.patch" \
+          || { echo "::error::SDP 900mA 패치가 적용되지 않음"; exit 1; }
+        echo 'CONFIG_OPLUS_SDP_900MA=y' | tee -a arch/arm64/configs/gki_defconfig >> "$OP15_EXTRAS_REQUIRED"
+
+    - name: AWL (ASB wakeup blocker)
+      if: contains(inputs.feature_set, 'AWL')
+      shell: bash
+      working-directory: ${{ github.workspace }}/kernel/common
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        SUBLEVEL: ${{ inputs.sublevel }}
+      run: |
+        set -euo pipefail
+        if [ ! -f "$ACTION_DIR/patches/asb-wakeup-blocker-6.12.${SUBLEVEL}.patch" ]; then
+          echo "::warning title=AWL 제외::6.12.${SUBLEVEL} 용 패치가 없어 AWL 없이 빌드합니다"
+          exit 0
+        fi
+        python3 -I "$ACTION_DIR/scripts/asb_wakeup_blocker_apply.py" \
+          --workspace "$GITHUB_WORKSPACE" --tree "$PWD" --family android16-6.12 \
+          --patch-root "$ACTION_DIR/patches" \
+          --output "$RUNNER_TEMP/awl.json" --log "$RUNNER_TEMP/awl.log" \
+          || { cat "$RUNNER_TEMP/awl.log" || true; echo "::error::AWL 패치가 적용되지 않음"; exit 1; }
+        echo 'CONFIG_ASB_WAKEUP_BLOCKER=y' | tee -a arch/arm64/configs/gki_defconfig >> "$OP15_EXTRAS_REQUIRED"
+
+    - name: Re-Kernel
+      if: contains(inputs.feature_set, 'REKERNEL')
+      shell: bash
+      working-directory: ${{ github.workspace }}/kernel/common
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        WANT: ${{ inputs.rekernel_commit }}
+      run: |
+        set -euo pipefail
+        SRC="$RUNNER_TEMP/rekernel"; rm -rf "$SRC"; git init -q "$SRC"
+        for i in 1 2 3 4 5; do
+          git -C "$SRC" fetch -q --depth=1 https://github.com/Sakion-Team/Re-Kernel "$WANT" && break
+          [ "$i" -lt 5 ] || { echo "::error::Re-Kernel $WANT 을 받지 못함"; exit 1; }
+          sleep $((i * 3))
+        done
+        git -C "$SRC" checkout -q --detach FETCH_HEAD
+        python3 -I "$ACTION_DIR/scripts/rekernel_integrate.py" "$PWD" "$SRC" \
+          || { echo "::error::Re-Kernel 을 커널에 연결하지 못함"; exit 1; }
+        printf '%s\n' CONFIG_REKERNEL=y CONFIG_REKERNEL_NETWORK=y \
+          | tee -a arch/arm64/configs/gki_defconfig >> "$OP15_EXTRAS_REQUIRED"
+        echo 'CONFIG_REKERNEL_LEGACY_NETLINK=n' >> arch/arm64/configs/gki_defconfig
+
+    - name: Vendor module block
+      if: contains(inputs.feature_set, 'MODBLOCK') && inputs.blocked_modules != ''
+      shell: bash
+      working-directory: ${{ github.workspace }}/kernel/common
+      env:
+        MODULES: ${{ inputs.blocked_modules }}
+      run: |
+        set -euo pipefail
+        SRC="$RUNNER_TEMP/bouton_kernel_patches"; rm -rf "$SRC"
+        for i in 1 2 3 4 5; do
+          git clone -q --depth=1 https://github.com/Bouteillepleine/kernel_patches "$SRC" && break
+          [ "$i" -lt 5 ] || { echo "::error::Bouteillepleine/kernel_patches 를 받지 못함"; exit 1; }
+          rm -rf "$SRC"; sleep $((i * 3))
+        done
+        P="$SRC/experimental/0001-Support-conditional-vendor-modules-blacklisting-6.1-and-above.patch"
+        [ -f "$P" ] || { echo "::error::모듈 차단 패치가 업스트림에 없음"; exit 1; }
+        patch -p1 --forward --no-backup-if-mismatch < "$P" || { echo "::error::모듈 차단 패치가 적용되지 않음"; exit 1; }
+        echo "CONFIG_DEBLOAT_VENDOR_MODULES=\"${MODULES}\"" \
+          | tee -a arch/arm64/configs/gki_defconfig >> "$OP15_EXTRAS_REQUIRED"
+
+    # fs/ 와 net/ 을 고치는 SUSFS, NoMount 등 다른 기능이 모두 적용된 뒤 마지막에 실행해야 한다.
+    - name: VPN Hide
+      if: contains(inputs.feature_set, 'VPNHIDE')
+      shell: bash
+      working-directory: ${{ github.workspace }}/kernel/common
+      env:
+        ACTION_DIR: ${{ github.action_path }}
+        WANT: ${{ inputs.vpnhide_ref }}
+      run: |
+        set -euo pipefail
+        URL=https://github.com/okhsunrog/vpnhide
+        if [ -z "$WANT" ]; then
+          WANT="$(git ls-remote --tags --refs "$URL" 'v*' | sed 's#.*refs/tags/##' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)"
+          [ -n "$WANT" ] || { echo "::error::VPN Hide 버전을 찾지 못함"; exit 1; }
+        fi
+        SRC="$RUNNER_TEMP/vpnhide"; rm -rf "$SRC" "$RUNNER_TEMP/vpnhide-review"; git init -q "$SRC"
+        mkdir -p "$RUNNER_TEMP/vpnhide-review"
+        for i in 1 2 3 4 5; do
+          git -C "$SRC" fetch -q --depth=1 "$URL" "$WANT" && break
+          [ "$i" -lt 5 ] || { echo "::error::VPN Hide $WANT 을 받지 못함"; exit 1; }
+          sleep $((i * 3))
+        done
+        git -C "$SRC" checkout -q --detach FETCH_HEAD
+        RES="$(python3 -I "$ACTION_DIR/scripts/vpnhide_integrate.py" --vpnhide "$SRC" --kernel "$PWD" \
+          --kmi android16-6.12 --output "$RUNNER_TEMP/vpnhide-review")" \
+          || { echo "::error::VPN Hide $WANT 을 이 커널에 적용하지 못함"; exit 1; }
+        echo "VPN Hide $WANT: $RES"
+        echo 'CONFIG_VPNHIDE=y' | tee -a arch/arm64/configs/gki_defconfig >> "$OP15_EXTRAS_REQUIRED"
+        case "$RES" in
+          *RESULT=full*)
+            echo 'CONFIG_VPNHIDE_FS_HIDING=y' | tee -a arch/arm64/configs/gki_defconfig >> "$OP15_EXTRAS_REQUIRED" ;;
+          *RESULT=net-only*)
+            echo "::warning title=VPN Hide::파일 경로 숨김은 다른 패치와 겹쳐 제외, 네트워크 숨김만 적용"
+            echo 'CONFIG_VPNHIDE_FS_HIDING=n' >> arch/arm64/configs/gki_defconfig ;;
+          *) echo "::error::VPN Hide 결과를 알 수 없음: $RES"; exit 1 ;;
+        esac
